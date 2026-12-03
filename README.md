@@ -24,7 +24,7 @@ reshape by chatting with Claude.
     pip install -r requirements.txt
     streamlit run app.py
 
-Set `ANTHROPIC_API_KEY` to enable the AI features.
+Set `Gemini API Key` to enable the AI features.
 
 ## Tech stack
 Python, Streamlit, pandas, Plotly, matplotlib, ReportLab, pdfplumber, Gemini API

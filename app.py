@@ -14,10 +14,14 @@ from report import build_pdf
 # ---------------- configuration ----------------
 load_dotenv()
 
+from pathlib import Path
+
+BASE_DIR = Path(__file__).parent
+
 st.set_page_config(
     page_title="AutoDash",
-    page_icon="🟢",
-    layout="wide",
+    page_icon=str(BASE_DIR / "logo.png"),
+    layout="wide"
 )
 
 theme.inject()

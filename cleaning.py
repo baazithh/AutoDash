@@ -11,8 +11,9 @@ import pandas as pd
 
 
 NULL_TOKENS = {
-    "", "na", "n/a", "nan", "null", "none", "nil", "-", "--",
-    "?", "missing", "#n/a", "undefined", "not available"
+    "", "na", "n/a", "nan", "null", "none", "nil", "-",
+    "--", "?", "missing", "#n/a", "undefined",
+    "not available", "unknown"
 }
 
 BOOL_MAP = {
@@ -26,7 +27,8 @@ BOOL_MAP = {
 
 DATE_RE = (
     r"^\s*(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}([ T]\d{1,2}:\d{2}(:\d{2})?)?"
-    r"|[A-Za-z]{3,9}\.? \d{1,2},? \d{4}|\d{1,2} [A-Za-z]{3,9}\.? \d{4})\s*$"
+    r"|[A-Za-z]{3,9}\.? \d{1,2},? \d{4}"
+    r"|\d{1,2} [A-Za-z]{3,9}\.? \d{4})\s*$"
 )
 
 
@@ -113,14 +115,30 @@ def _normalize_columns(cols) -> list[str]:
     return out
 
 
-def _validate_sales(df: pd.DataFrame, log: list[str], stats: dict):
-    """
-    Validate common retail sales calculations.
+def _get_row_ids(df: pd.DataFrame, mask) -> list[str]:
+    """Return transaction IDs for selected rows, or their indexes."""
+    if "transaction_id" in df.columns:
+        values = df.loc[mask, "transaction_id"]
+    else:
+        values = df.index[mask]
 
-    Formula:
+    return [
+        str(value)
+        for value in values.tolist()
+    ]
+
+
+def _validate_sales(
+    df: pd.DataFrame,
+    log: list[str],
+    stats: dict
+):
+    """
+    Validate sales using:
+
     quantity * unit_price * (1 - discount_pct / 100)
 
-    This only reports mismatches. It does not overwrite sales.
+    Reports mismatches without modifying original sales.
     """
 
     required = {
@@ -132,33 +150,48 @@ def _validate_sales(df: pd.DataFrame, log: list[str], stats: dict):
 
     if not required.issubset(df.columns):
         stats["sales_mismatches"] = None
+        stats["sales_mismatch_rows"] = []
+        stats["sales_mismatch_details"] = []
+        stats["invalid_sales_inputs"] = 0
+
+        log.append(
+            "Sales validation skipped: required columns "
+            "were not found."
+        )
         return
 
-    quantity = pd.to_numeric(
-        df["quantity"], errors="coerce"
+    # Parse all calculation columns consistently.
+    # This also handles formatted numeric strings.
+    quantity = _to_numeric(
+        df["quantity"]
+    ).to_numpy(dtype=float)
+
+    unit_price = _to_numeric(
+        df["unit_price"]
+    ).to_numpy(dtype=float)
+
+    discount = _to_numeric(
+        df["discount_pct"]
+    ).to_numpy(dtype=float)
+
+    sales = _to_numeric(
+        df["sales"]
+    ).to_numpy(dtype=float)
+
+    finite = (
+        np.isfinite(quantity)
+        & np.isfinite(unit_price)
+        & np.isfinite(discount)
+        & np.isfinite(sales)
     )
 
-    unit_price = pd.to_numeric(
-        df["unit_price"], errors="coerce"
-    )
-
-    discount = pd.to_numeric(
-        df["discount_pct"], errors="coerce"
-    )
-
-    sales = pd.to_numeric(
-        df["sales"], errors="coerce"
-    )
-
-    valid = (
-        quantity.notna()
-        & unit_price.notna()
-        & discount.notna()
-        & sales.notna()
-        & discount.between(0, 100)
+    valid_inputs = (
+        finite
         & (quantity >= 0)
         & (unit_price >= 0)
         & (sales >= 0)
+        & (discount >= 0)
+        & (discount <= 100)
     )
 
     expected = (
@@ -167,29 +200,334 @@ def _validate_sales(df: pd.DataFrame, log: list[str], stats: dict):
         * (1 - discount / 100)
     )
 
+    # Allow a maximum 1% calculation difference.
     tolerance = np.maximum(
-        expected.abs() * 0.01,
+        np.abs(expected) * 0.01,
         0.01
     )
 
-    inconsistent = valid & (
-        (sales - expected).abs() > tolerance
+    difference = np.abs(sales - expected)
+
+    inconsistent = (
+        valid_inputs
+        & (difference > tolerance)
     )
 
-    mismatch_count = int(inconsistent.sum())
+    # Invalid inputs are reported separately.
+    invalid = (
+        finite
+        & (
+            (quantity < 0)
+            | (unit_price < 0)
+            | (sales < 0)
+            | (discount < 0)
+            | (discount > 100)
+        )
+    )
+
+    invalid_count = int(invalid.sum())
+    mismatch_positions = np.flatnonzero(inconsistent)
+
+    details = []
+    mismatch_ids = []
+
+    for pos in mismatch_positions:
+        row = df.iloc[pos]
+
+        transaction_id = (
+            str(row["transaction_id"])
+            if "transaction_id" in df.columns
+            else str(df.index[pos])
+        )
+
+        mismatch_ids.append(transaction_id)
+
+        details.append({
+            "transaction_id": transaction_id,
+            "expected_sales": round(
+                float(expected[pos]), 2
+            ),
+            "actual_sales": round(
+                float(sales[pos]), 2
+            ),
+            "difference": round(
+                float(difference[pos]), 2
+            )
+        })
+
+    mismatch_count = len(details)
 
     stats["sales_mismatches"] = mismatch_count
+    stats["sales_mismatch_rows"] = mismatch_ids
+    stats["sales_mismatch_details"] = details
+    stats["invalid_sales_inputs"] = invalid_count
 
     if mismatch_count:
         log.append(
             f"Sales validation: found {mismatch_count} "
-            "row(s) with inconsistent sales calculations. "
+            f"row(s) with inconsistent sales calculations. "
+            f"Transaction IDs: {', '.join(mismatch_ids)}. "
             "Original sales values were preserved."
         )
+
+        for item in details:
+            log.append(
+                f"Transaction {item['transaction_id']}: "
+                f"expected sales "
+                f"{item['expected_sales']:,.2f}, "
+                f"recorded sales "
+                f"{item['actual_sales']:,.2f}, "
+                f"difference "
+                f"{item['difference']:,.2f}"
+            )
+
     else:
         log.append(
             "Sales validation: no calculation mismatches found."
         )
+
+    if invalid_count:
+        log.append(
+            f"Sales validation: found {invalid_count} "
+            "row(s) with invalid quantity, price, sales, "
+            "or discount inputs."
+        )
+
+
+def _detect_duplicate_candidates(
+    df: pd.DataFrame,
+    log: list[str],
+    stats: dict
+):
+    """
+    Detect possible duplicate transactions.
+
+    ID and date columns are ignored during comparison.
+    Text is normalised before comparison.
+    Candidate rows are retained for manual review.
+    """
+
+    excluded_columns = []
+
+    for c in df.columns:
+        is_id = (
+            c == "id"
+            or c.endswith("_id")
+        )
+
+        is_date = (
+            c == "date"
+            or c.endswith("_date")
+            or "datetime" in c
+            or "timestamp" in c
+            or c.endswith("_time")
+            or pd.api.types.is_datetime64_any_dtype(df[c])
+        )
+
+        if is_id or is_date:
+            excluded_columns.append(c)
+
+    comparison_columns = [
+        c for c in df.columns
+        if c not in excluded_columns
+    ]
+
+    if not comparison_columns:
+        stats["duplicate_candidates"] = 0
+        stats["duplicate_candidate_rows"] = []
+        stats["duplicate_candidate_groups"] = []
+
+        log.append(
+            "Duplicate detection skipped: no comparable "
+            "transaction columns were found."
+        )
+        return
+
+    # Normalise values before comparing.
+    compare = pd.DataFrame(index=df.index)
+
+    for c in comparison_columns:
+        s = df[c]
+
+        if pd.api.types.is_numeric_dtype(s):
+            compare[c] = pd.to_numeric(
+                s, errors="coerce"
+            ).round(8)
+
+        elif pd.api.types.is_bool_dtype(s):
+            compare[c] = (
+                s.astype("string").str.lower()
+            )
+
+        else:
+            compare[c] = (
+                s.astype("string")
+                .str.strip()
+                .str.replace(r"\s+", " ", regex=True)
+                .str.lower()
+            )
+
+    # Generate a stable hash for each normalised transaction.
+    # This handles missing values consistently and avoids
+    # groupby problems when duplicate rows contain NaN values.
+    row_hashes = pd.util.hash_pandas_object(
+        compare,
+        index=False
+    )
+
+    hash_groups = {}
+
+    for position, row_hash in enumerate(row_hashes):
+        hash_groups.setdefault(int(row_hash), []).append(position)
+
+    duplicate_positions = []
+    groups = []
+
+    for positions in hash_groups.values():
+        if len(positions) < 2:
+            continue
+
+        groups.append(positions)
+        duplicate_positions.extend(positions)
+
+    duplicate_positions.sort()
+
+    # Count additional rows, not every row in a group.
+    count = sum(
+        len(positions) - 1
+        for positions in groups
+    )
+
+    duplicate_mask = pd.Series(
+        False,
+        index=df.index
+    )
+
+    if duplicate_positions:
+        duplicate_mask.iloc[duplicate_positions] = True
+
+    candidate_ids = _get_row_ids(
+        df, duplicate_mask
+    )
+
+    stats["duplicate_candidates"] = count
+    stats["duplicate_candidate_rows"] = candidate_ids
+
+    candidate_groups = []
+
+    for positions in groups:
+        group_mask = pd.Series(
+            False,
+            index=df.index
+        )
+
+        group_mask.iloc[positions] = True
+
+        group_ids = _get_row_ids(
+            df, group_mask
+        )
+
+        candidate_groups.append(group_ids)
+
+    stats["duplicate_candidate_groups"] = candidate_groups
+
+    if count:
+        log.append(
+            f"Found {count} possible duplicate transaction(s). "
+            f"Related transaction IDs: {', '.join(candidate_ids)}. "
+            "ID and date columns were ignored. "
+            "These rows were retained for manual review."
+        )
+    else:
+        log.append(
+            "No possible duplicate transactions found "
+            "when comparing normalised transaction details."
+        )
+
+
+def _detect_outliers(
+    df: pd.DataFrame,
+    outliers: str,
+    log: list[str],
+    stats: dict
+):
+    """
+    Detect numeric outliers using the standard 1.5 x IQR rule.
+
+    ID columns are excluded.
+    Sales values are never automatically capped because
+    they may need to be checked against the sales formula.
+    """
+
+    if outliers == "off":
+        log.append("Outlier detection was skipped.")
+        return
+
+    for c in df.columns:
+        s = df[c]
+
+        if (
+            pd.api.types.is_bool_dtype(s)
+            or not pd.api.types.is_numeric_dtype(s)
+            or c == "id"
+            or c.endswith("_id")
+        ):
+            continue
+
+        valid = s.dropna()
+
+        if len(valid) < 4:
+            continue
+
+        q1 = valid.quantile(0.25)
+        q3 = valid.quantile(0.75)
+
+        iqr = q3 - q1
+
+        if not np.isfinite(iqr) or iqr <= 0:
+            continue
+
+        lo = q1 - 1.5 * iqr
+        hi = q3 + 1.5 * iqr
+
+        mask = (
+            s.notna()
+            & ((s < lo) | (s > hi))
+        )
+
+        n_out = int(mask.sum())
+
+        if n_out == 0:
+            continue
+
+        stats["outliers_detected"] += n_out
+
+        if outliers == "cap" and c != "sales":
+            df[c] = s.clip(
+                lower=lo,
+                upper=hi
+            )
+
+            stats["outliers_capped"] += n_out
+
+            log.append(
+                f"'{c}': capped {n_out} outlier(s) "
+                f"to [{lo:,.2f}, {hi:,.2f}]"
+            )
+
+        elif outliers == "cap" and c == "sales":
+            log.append(
+                f"'sales': detected {n_out} outlier(s); "
+                "original sales values were preserved "
+                "for validation."
+            )
+
+        else:
+            log.append(
+                f"'{c}': detected {n_out} outlier(s); "
+                "values retained. Select 'cap' to limit "
+                "eligible numeric columns."
+            )
 
 
 def clean_dataframe(
@@ -209,12 +547,12 @@ def clean_dataframe(
 
     outliers:
         'flag' -> detect and report outliers
-        'cap'  -> cap outliers using 1.5 x IQR fences
+        'cap'  -> cap eligible outliers using 1.5 x IQR fences
         'off'  -> skip outlier detection
 
     drop_duplicates:
-        True  -> remove duplicate rows
-        False -> preserve duplicate rows
+        True  -> remove exact duplicate rows
+        False -> preserve exact duplicate rows
 
     max_missing_col:
         Remove columns whose missing-value percentage
@@ -229,12 +567,18 @@ def clean_dataframe(
         "rows_before": len(df),
         "cols_before": df.shape[1],
         "duplicates_removed": 0,
+        "duplicate_candidates": 0,
+        "duplicate_candidate_rows": [],
+        "duplicate_candidate_groups": [],
         "outliers_detected": 0,
         "outliers_capped": 0,
-        "sales_mismatches": None
+        "sales_mismatches": None,
+        "sales_mismatch_rows": [],
+        "sales_mismatch_details": [],
+        "invalid_sales_inputs": 0
     }
 
-    # Validate options
+    # Validate options.
     missing = str(missing).strip().lower()
     outliers = str(outliers).strip().lower()
 
@@ -259,7 +603,7 @@ def clean_dataframe(
             "max_missing_col must be between 0 and 1."
         )
 
-    # Handle completely empty input
+    # Handle completely empty input.
     if df.empty or df.shape[1] == 0:
         stats.update(
             rows_after=len(df),
@@ -274,10 +618,10 @@ def clean_dataframe(
 
         return df, log, stats
 
-    # Fix header
+    # Fix header.
     df = _fix_header(df, log)
 
-    # Standardise column names
+    # Standardise column names.
     old = list(df.columns)
 
     df.columns = _normalize_columns(df.columns)
@@ -292,7 +636,7 @@ def clean_dataframe(
             f"Standardised {n_renamed} column name(s) to snake_case"
         )
 
-    # Remove completely empty rows and columns
+    # Remove completely empty rows and columns.
     shape = df.shape
 
     df = (
@@ -312,7 +656,7 @@ def clean_dataframe(
             "completely empty column(s)"
         )
 
-    # Clean text and placeholders
+    # Clean text and placeholders.
     n_tokens = 0
 
     for c in df.columns:
@@ -346,7 +690,7 @@ def clean_dataframe(
 
     stats["cells_before"] = int(df.size)
 
-    # Type inference
+    # Type inference.
     for c in list(df.columns):
         s = df[c]
 
@@ -361,7 +705,7 @@ def clean_dataframe(
         strs = nn.astype(str)
         low = strs.str.lower()
 
-        # Boolean conversion
+        # Boolean conversion.
         if low.isin(BOOL_MAP).all():
             df[c] = (
                 s.map(
@@ -378,7 +722,7 @@ def clean_dataframe(
 
             continue
 
-        # Numeric conversion
+        # Numeric conversion.
         if not strs.str.match(r"^0\d+$").any():
             num = _to_numeric(s)
 
@@ -417,7 +761,7 @@ def clean_dataframe(
 
                 continue
 
-        # Date conversion
+        # Date conversion.
         if strs.str.match(DATE_RE).mean() >= 0.8:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -426,22 +770,25 @@ def clean_dataframe(
                     dt = pd.to_datetime(
                         s,
                         errors="coerce",
-                        format="mixed"
+                        format="mixed",
+                        dayfirst=False
                     )
                 except (TypeError, ValueError):
                     dt = pd.to_datetime(
                         s,
-                        errors="coerce"
+                        errors="coerce",
+                        dayfirst=False
                     )
 
             if dt.notna().sum() / len(nn) >= 0.9:
                 df[c] = dt
 
                 log.append(
-                    f"'{c}': parsed as dates"
+                    f"'{c}': parsed as dates. "
+                    "ISO year-month-day dates were preserved."
                 )
 
-    # Harmonise inconsistent text labels
+    # Harmonise inconsistent text labels.
     for c in df.columns:
         s = df[c]
 
@@ -479,7 +826,10 @@ def clean_dataframe(
                 "inconsistently written label(s)"
             )
 
-    # Remove duplicate rows
+    # Validate sales before missing-value filling and outlier handling.
+    _validate_sales(df, log, stats)
+
+    # Remove exact duplicate rows.
     if drop_duplicates:
         n = len(df)
 
@@ -489,10 +839,12 @@ def clean_dataframe(
 
         if n > len(df):
             log.append(
-                f"Removed {n - len(df)} duplicate row(s)"
+                f"Removed {n - len(df)} exact duplicate row(s)"
             )
 
-    # Remove mostly empty columns
+    # Remove mostly empty columns BEFORE possible duplicate detection.
+    # This prevents sparse columns such as 'notes' from hiding
+    # otherwise identical transaction records.
     ratio = df.isna().mean()
 
     sparse = [
@@ -509,7 +861,13 @@ def clean_dataframe(
             f"{', '.join(sparse)}"
         )
 
-    # Handle missing values
+    # Detect possible duplicate transactions after sparse columns
+    # have been removed. Candidate rows are never automatically deleted.
+    _detect_duplicate_candidates(
+        df, log, stats
+    )
+
+    # Handle missing values.
     if missing == "drop_rows":
         n = len(df)
 
@@ -527,14 +885,28 @@ def clean_dataframe(
             if not n_na:
                 continue
 
-            if (
-                pd.api.types.is_bool_dtype(df[c])
-                or pd.api.types.is_datetime64_any_dtype(df[c])
-            ):
+            if pd.api.types.is_datetime64_any_dtype(df[c]):
                 log.append(
-                    f"'{c}': {n_na} missing value(s) retained "
-                    "(automatic filling not applied to boolean/date columns)"
+                    f"'{c}': {n_na} missing date value(s) "
+                    "retained for review"
                 )
+                continue
+
+            if pd.api.types.is_bool_dtype(df[c]):
+                mode = df[c].mode(dropna=True)
+
+                if not mode.empty:
+                    df[c] = df[c].fillna(mode.iloc[0])
+
+                    log.append(
+                        f"'{c}': filled {n_na} missing "
+                        "Boolean value(s) with the most common value"
+                    )
+                else:
+                    log.append(
+                        f"'{c}': missing Boolean values retained"
+                    )
+
                 continue
 
             if pd.api.types.is_numeric_dtype(df[c]):
@@ -560,70 +932,15 @@ def clean_dataframe(
             "Missing values were preserved as requested"
         )
 
-    # Outlier detection and handling
-    if outliers != "off":
-        for c in df.columns:
-            s = df[c]
+    # Outlier detection and handling.
+    _detect_outliers(
+        df,
+        outliers,
+        log,
+        stats
+    )
 
-            if (
-                pd.api.types.is_bool_dtype(s)
-                or not pd.api.types.is_numeric_dtype(s)
-                or s.nunique(dropna=True) <= 10
-            ):
-                continue
-
-            valid = s.dropna()
-
-            if len(valid) < 4:
-                continue
-
-            q1 = valid.quantile(0.25)
-            q3 = valid.quantile(0.75)
-
-            iqr = q3 - q1
-
-            if not np.isfinite(iqr) or iqr <= 0:
-                continue
-
-            # Standard 1.5 x IQR fences
-            lo = q1 - 1.5 * iqr
-            hi = q3 + 1.5 * iqr
-
-            mask = (
-                s.notna()
-                & ((s < lo) | (s > hi))
-            )
-
-            n_out = int(mask.sum())
-
-            if n_out == 0:
-                continue
-
-            stats["outliers_detected"] += n_out
-
-            if outliers == "cap":
-                df[c] = s.clip(
-                    lower=lo,
-                    upper=hi
-                )
-
-                stats["outliers_capped"] += n_out
-
-                log.append(
-                    f"'{c}': capped {n_out} outlier(s) "
-                    f"to [{lo:,.2f}, {hi:,.2f}]"
-                )
-
-            else:
-                log.append(
-                    f"'{c}': detected {n_out} outlier(s); "
-                    "values retained. Select 'cap' to limit them."
-                )
-
-    # Validate sales calculations
-    _validate_sales(df, log, stats)
-
-    # Finalise dataset
+    # Finalise dataset.
     df = df.reset_index(drop=True)
 
     stats.update(

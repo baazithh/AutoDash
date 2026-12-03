@@ -404,7 +404,7 @@ names = [
 
 choice = (
     st.selectbox("Table / sheet", names)
-    if len(names) > 1
+    if len(tables) > 1
     else names[0]
 )
 
@@ -865,6 +865,53 @@ elif page == "Cleaning":
                 raw.head(15),
                 hide_index=True,
             )
+
+            # TEMPORARY DEBUG SECTION
+            with st.expander(
+                "Debug: Inspect selected original transactions"
+            ):
+
+                id_col = next(
+                    (
+                        c for c in raw.columns
+                        if str(c).strip().lower().replace(" ", "_")
+                        == "transaction_id"
+                    ),
+                    None,
+                )
+
+                if id_col is None:
+
+                    st.warning(
+                        "transaction_id column was not found."
+                    )
+
+                else:
+
+                    debug_ids = ["1001", "1003", "1041", "1061"]
+
+                    debug_data = raw[
+                        raw[id_col]
+                        .astype(str)
+                        .str.strip()
+                        .str.replace(
+                            r"\.0$",
+                            "",
+                            regex=True,
+                        )
+                        .isin(debug_ids)
+                    ]
+
+                    st.dataframe(
+                        debug_data,
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+                    if debug_data.empty:
+                        st.warning(
+                            "No matching transaction IDs were found."
+                        )
 
         with st.container(key="card_after"):
 

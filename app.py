@@ -126,11 +126,6 @@ def _pick_upload():
     st.session_state["src"] = "upload"
 
 
-def _search():
-    if st.session_state.get("search"):
-        st.session_state["page"] = "Data"
-
-
 # ============================================================
 # CHART RENDERING
 # ============================================================
@@ -292,21 +287,7 @@ with st.sidebar:
 # TOP BAR
 # ============================================================
 
-top = st.columns(
-    [6, 1.2, 2.8],
-    vertical_alignment="center",
-)
-
-top[0].text_input(
-    "Search",
-    placeholder="Search your data",
-    key="search",
-    label_visibility="collapsed",
-    on_change=_search,
-)
-
-icons_ph = top[1].empty()
-profile_ph = top[2].empty()
+profile_ph = st.empty()
 
 head = st.columns(
     [4.2, 1.3, 1.3],
@@ -362,11 +343,6 @@ elif src == "sample":
     fbytes = make_sample_csv()
 
 else:
-
-    icons_ph.markdown(
-        theme.top_icons(False),
-        unsafe_allow_html=True,
-    )
 
     st.markdown(
         theme.empty_state(),
@@ -491,21 +467,6 @@ kinds = {
     c: ch.column_kind(clean[c])
     for c in clean.columns
 }
-
-status = theme.column_status(
-    clean,
-    log,
-)
-
-icons_ph.markdown(
-    theme.top_icons(
-        any(
-            v[0] == "review"
-            for v in status.values()
-        )
-    ),
-    unsafe_allow_html=True,
-)
 
 profile_ph.markdown(
     theme.profile(
@@ -944,35 +905,13 @@ elif page == "Cleaning":
 
 elif page == "Data":
 
-    q = st.session_state.get(
-        "search",
-        "",
-    ).strip()
-
     view = clean
-
-    if q:
-
-        hit = (
-            clean.astype(str)
-            .apply(
-                lambda col: col.str.contains(
-                    q,
-                    case=False,
-                    na=False,
-                    regex=False,
-                )
-            )
-            .any(axis=1)
-        )
-
-        view = clean[hit]
 
     with st.container(key="card_data"):
 
         st.markdown(
             theme.card_title(
-                f"Matches for '{q}'" if q else "Cleaned data",
+                "Cleaned data",
                 f"{len(view):,} rows",
             ),
             unsafe_allow_html=True,

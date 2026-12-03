@@ -57,7 +57,7 @@ HEADINGS = {
     "Dashboard": "Clean, explore, and share your data with ease.",
     "Cleaning": "Every change the pipeline made, step by step.",
     "Data": "Browse and search the cleaned dataset.",
-    "Chat": "Ask Gemini to reshape your dashboard.",
+    "Chat": "Ask AutoDashto reshape your dashboard.",
 }
 
 CHART_CFG = {
@@ -171,16 +171,9 @@ with st.sidebar:
         )
 
     with title_col:
-        st.markdown(
-            """
-            <div style="
-                color:#006400;
-                font-size:22px;
-                font-weight:800;
-                letter-spacing:-0.5px;
-            ">AutoDash</div>
-            """,
-            unsafe_allow_html=True,
+        st.image(
+            str(BASE_DIR / "wordmark.png"),
+            width="stretch",
         )
 
     st.markdown(
@@ -195,73 +188,6 @@ with st.sidebar:
         key="page",
         label_visibility="collapsed",
     )
-
-    st.markdown(
-        theme.side_label("General"),
-        unsafe_allow_html=True,
-    )
-
-    with st.expander(":material/settings:  Settings"):
-
-        api_key = st.text_input(
-            "Google Gemini API key (optional)",
-            type="password",
-            value=get_secret("GEMINI_API_KEY"),
-            help=(
-                "Enables AI-designed charts and dashboard chat. "
-                "Only column names, types and 5 sample rows are sent "
-                "to Gemini, never the full dataset."
-            ),
-        )
-
-        model = st.text_input(
-            "Gemini model",
-            value=get_secret(
-                "GEMINI_MODEL",
-                "gemini-3.5-flash-lite",
-            ),
-            help="The Gemini model used for chart planning and chat.",
-        )
-
-        missing = st.selectbox(
-            "Missing values",
-            list(MISSING),
-            format_func=MISSING.get,
-        )
-
-        outliers = st.selectbox(
-            "Outliers",
-            list(OUTLIERS),
-            format_func=OUTLIERS.get,
-        )
-
-        dedupe = st.checkbox(
-            "Remove duplicate rows",
-            value=True,
-        )
-
-        max_missing = st.slider(
-            "Drop columns with more than X% missing",
-            30,
-            100,
-            60,
-        ) / 100
-
-        pdf_rows = st.number_input(
-            "Rows to include in PDF",
-            10,
-            1000,
-            100,
-            step=10,
-        )
-
-    with st.expander(":material/help:  Help"):
-
-        st.markdown(
-            "Upload a file, or try the sample. Cleaning runs automatically. "
-            "Use **Cleaning** to see every change, and **Chat** to reshape "
-            "the charts using Gemini."
-        )
 
     st.markdown(
         "<div style='height:28px'></div>",
@@ -281,6 +207,15 @@ with st.sidebar:
             on_click=_pick_sample,
             key="sample_side",
         )
+
+
+api_key = get_secret("GEMINI_API_KEY")
+model = get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
+missing = "auto"
+outliers = "flag"
+dedupe = True
+max_missing = 0.6
+pdf_rows = 100
 
 
 # ============================================================
@@ -432,7 +367,7 @@ if st.session_state.get("plan_key") != key:
         try:
 
             with st.spinner(
-                "Gemini is designing your dashboard..."
+                "AutoDash is designing your dashboard..."
             ):
 
                 plan = ch.gemini_plan(
@@ -612,7 +547,7 @@ if page == "Dashboard":
                 )
 
                 how = (
-                    "Designed by Gemini"
+                    "Designed by AutoDash"
                     if plan.get("source") == "ai"
                     else "Charts chosen by built-in rules"
                 )
@@ -635,7 +570,7 @@ if page == "Dashboard":
                         try:
 
                             with st.spinner(
-                                "Gemini is designing your dashboard..."
+                                "AutoDash is designing your dashboard..."
                             ):
 
                                 st.session_state["plan"] = (
@@ -962,7 +897,7 @@ else:
             )
 
     prompt = st.chat_input(
-        "Ask Gemini to change the dashboard"
+        "Ask AutoDash to change the dashboard"
     )
 
     if prompt:

@@ -1,0 +1,11 @@
+streamlit>=1.68
+pandas>=2.0
+numpy
+plotly
+matplotlib
+reportlab
+pdfplumber
+openpyxl
+xlrd
+python-dotenv
+google-genai

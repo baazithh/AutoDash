@@ -1,5 +1,6 @@
 
 import os
+from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
@@ -11,20 +12,26 @@ from loaders import load_file, make_sample_csv
 from report import build_pdf
 
 
-# ---------------- configuration ----------------
-load_dotenv()
+# ============================================================
+# CONFIGURATION
+# ============================================================
 
-from pathlib import Path
+load_dotenv()
 
 BASE_DIR = Path(__file__).parent
 
 st.set_page_config(
     page_title="AutoDash",
-    page_icon=str(BASE_DIR / "logo.png"),
-    layout="wide"
+    page_icon=str(BASE_DIR / "favicon.png"),
+    layout="wide",
 )
 
 theme.inject()
+
+
+# ============================================================
+# APP SETTINGS
+# ============================================================
 
 MISSING = {
     "auto": "Auto-fill (median / 'Unknown')",
@@ -52,22 +59,32 @@ HEADINGS = {
     "Chat": "Ask Gemini to reshape your dashboard.",
 }
 
-CHART_CFG = {"displayModeBar": False}
+CHART_CFG = {
+    "displayModeBar": False,
+}
 
 
-def get_secret(name: str, default: str = "") -> str:
-    """Read a value from Streamlit secrets, falling back to environment."""
+# ============================================================
+# SETTINGS HELPERS
+# ============================================================
+
+def get_secret(name, default=""):
+    """Read a setting from Streamlit secrets or environment variables."""
+
     try:
-        value = st.secrets.get(name, "")
+        value = st.secrets.get(name, None)
         if value:
-            return str(value)
+            return value
     except Exception:
         pass
 
     return os.getenv(name, default)
 
 
-# ---------------- cached functions ----------------
+# ============================================================
+# CACHED FUNCTIONS
+# ============================================================
+
 @st.cache_data(show_spinner="Reading file...")
 def _load(name, data):
     return load_file(name, data)
@@ -96,7 +113,10 @@ def _pdf(df, log, stats, plan, title, max_rows):
     )
 
 
-# ---------------- callbacks ----------------
+# ============================================================
+# CALLBACKS
+# ============================================================
+
 def _pick_sample():
     st.session_state["src"] = "sample"
 
@@ -110,13 +130,16 @@ def _search():
         st.session_state["page"] = "Data"
 
 
-# ---------------- chart drawing ----------------
+# ============================================================
+# CHART RENDERING
+# ============================================================
+
 def draw(spec, df, key, height=330):
     try:
-        chart_data = ch.prepare(df, spec)
+        data = ch.prepare(df, spec)
 
         fig = ch.render_plotly(
-            chart_data,
+            data,
             spec,
             height=height,
         )
@@ -131,14 +154,38 @@ def draw(spec, df, key, height=330):
         st.warning(f"Could not draw this chart: {e}")
 
 
-# ---------------- sidebar ----------------
+# ============================================================
+# SIDEBAR
+# ============================================================
+
 st.session_state.setdefault("page", "Dashboard")
 
 with st.sidebar:
-    st.markdown(
-        theme.logo(),
-        unsafe_allow_html=True,
+
+    # AutoDash logo and title
+    logo_col, title_col = st.columns(
+        [1, 3],
+        vertical_alignment="center",
     )
+
+    with logo_col:
+        st.image(
+            str(BASE_DIR / "favicon.png"),
+            width=48,
+        )
+
+    with title_col:
+        st.markdown(
+            """
+            <div style="
+                color:#006400;
+                font-size:22px;
+                font-weight:800;
+                letter-spacing:-0.5px;
+            ">AutoDash</div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     st.markdown(
         theme.side_label("Menu"),
@@ -213,6 +260,7 @@ with st.sidebar:
         )
 
     with st.expander(":material/help:  Help"):
+
         st.markdown(
             "Upload a file, or try the sample. Cleaning runs automatically. "
             "Use **Cleaning** to see every change, and **Chat** to reshape "
@@ -225,6 +273,7 @@ with st.sidebar:
     )
 
     with st.container(key="card_promo"):
+
         st.markdown(
             "<div class='promo-t'>Try the sample data</div>"
             "<div class='promo-s'>See the pipeline fix a deliberately messy sales file.</div>",
@@ -238,7 +287,10 @@ with st.sidebar:
         )
 
 
-# ---------------- top bar ----------------
+# ============================================================
+# TOP BAR
+# ============================================================
+
 top = st.columns(
     [6, 1.2, 2.8],
     vertical_alignment="center",
@@ -261,11 +313,15 @@ head = st.columns(
 )
 
 head[0].markdown(
-    theme.page_title(page, HEADINGS[page]),
+    theme.page_title(
+        page,
+        HEADINGS[page],
+    ),
     unsafe_allow_html=True,
 )
 
 with head[1].popover(":material/add:  Upload file"):
+
     up = st.file_uploader(
         "CSV, Excel, JSON, TXT, or PDF with tables",
         key="uploader",
@@ -288,17 +344,24 @@ head[2].button(
 )
 
 
-# ---------------- data source ----------------
+# ============================================================
+# FILE HANDLING
+# ============================================================
+
 src = st.session_state.get("src")
 
 if src == "upload" and up:
-    fname, fbytes = up.name, up.getvalue()
+
+    fname = up.name
+    fbytes = up.getvalue()
 
 elif src == "sample":
+
     fname = "sample_sales.csv"
     fbytes = make_sample_csv()
 
 else:
+
     icons_ph.markdown(
         theme.top_icons(False),
         unsafe_allow_html=True,
@@ -312,24 +375,32 @@ else:
     st.stop()
 
 
-# ---------------- load file ----------------
 try:
-    tables = _load(fname, fbytes)
+
+    tables = _load(
+        fname,
+        fbytes,
+    )
 
 except Exception as e:
+
     st.error(f"Could not read this file: {e}")
     st.stop()
 
 
 if not tables:
+
     st.error(
         "No table-like data was found in this file. "
         "For PDFs, scanned pages need OCR first."
     )
+
     st.stop()
 
 
-names = [n for n, _ in tables]
+names = [
+    n for n, _ in tables
+]
 
 choice = (
     st.selectbox("Table / sheet", names)
@@ -340,7 +411,10 @@ choice = (
 raw = dict(tables)[choice]
 
 
-# ---------------- clean data ----------------
+# ============================================================
+# DATA CLEANING
+# ============================================================
+
 clean, log, stats = _clean(
     raw,
     missing,
@@ -350,32 +424,38 @@ clean, log, stats = _clean(
 )
 
 if clean.empty:
+
     st.error(
         "Nothing usable is left after cleaning. "
         "Try 'Leave as is' for missing values."
     )
+
     st.stop()
 
 
-# ---------------- dashboard planning ----------------
+# ============================================================
+# GEMINI DASHBOARD PLANNING
+# ============================================================
+
 key = (
-    f"{fname}|{choice}|{missing}|{outliers}|"
-    f"{dedupe}|{max_missing}"
+    f"{fname}|{choice}|{missing}|"
+    f"{outliers}|{dedupe}|{max_missing}"
 )
 
 if st.session_state.get("plan_key") != key:
 
-    # Always create an offline plan first.
     plan = ch.rule_based_plan(clean)
 
     st.session_state["plan_error"] = None
 
-    # Replace it with a Gemini plan when an API key is available.
     if api_key:
+
         try:
+
             with st.spinner(
                 "Gemini is designing your dashboard..."
             ):
+
                 plan = ch.gemini_plan(
                     clean,
                     api_key,
@@ -383,8 +463,9 @@ if st.session_state.get("plan_key") != key:
                 )
 
         except Exception as e:
+
             st.session_state["plan_error"] = (
-                f"Gemini planning failed ({e}). "
+                f"AI planning failed ({e}). "
                 "Showing automatic charts instead."
             )
 
@@ -398,16 +479,27 @@ if st.session_state.get("plan_key") != key:
 plan = st.session_state["plan"]
 charts = plan["charts"]
 
+
+# ============================================================
+# DATA PROFILE AND STATUS
+# ============================================================
+
 kinds = {
     c: ch.column_kind(clean[c])
     for c in clean.columns
 }
 
-status = theme.column_status(clean, log)
+status = theme.column_status(
+    clean,
+    log,
+)
 
 icons_ph.markdown(
     theme.top_icons(
-        any(v[0] == "review" for v in status.values())
+        any(
+            v[0] == "review"
+            for v in status.values()
+        )
     ),
     unsafe_allow_html=True,
 )
@@ -422,13 +514,18 @@ profile_ph.markdown(
 )
 
 
-# ---------------- statistics ----------------
+# ============================================================
+# DATA METRICS AND EXPORT PREPARATION
+# ============================================================
+
 comp_b = (
-    1 - stats["missing_before"] / max(stats["cells_before"], 1)
+    1 - stats["missing_before"] /
+    max(stats["cells_before"], 1)
 )
 
 comp_a = (
-    1 - stats["missing_after"] / max(stats["cells_after"], 1)
+    1 - stats["missing_after"] /
+    max(stats["cells_after"], 1)
 )
 
 csv_bytes = clean.to_csv(
@@ -438,7 +535,10 @@ csv_bytes = clean.to_csv(
 stem = fname.rsplit(".", 1)[0]
 
 
-# ================= dashboard page =================
+# ============================================================
+# DASHBOARD PAGE
+# ============================================================
+
 if page == "Dashboard":
 
     if st.session_state.get("plan_error"):
@@ -495,9 +595,11 @@ if page == "Dashboard":
         a1, a2 = st.columns([2, 1])
 
         with a1:
+
             with st.container(key="card_analytics"):
 
                 if charts:
+
                     st.markdown(
                         theme.card_title(charts[0]["title"]),
                         unsafe_allow_html=True,
@@ -510,6 +612,7 @@ if page == "Dashboard":
                     )
 
                 else:
+
                     st.markdown(
                         theme.card_title("Analytics"),
                         unsafe_allow_html=True,
@@ -520,6 +623,7 @@ if page == "Dashboard":
                     )
 
         with a2:
+
             with st.container(key="card_insight"):
 
                 st.markdown(
@@ -557,35 +661,41 @@ if page == "Dashboard":
                         key="regen",
                         icon=":material/auto_awesome:",
                     ):
+
                         try:
+
                             with st.spinner(
                                 "Gemini is designing your dashboard..."
                             ):
-                                st.session_state["plan"] = ch.gemini_plan(
-                                    clean,
-                                    api_key,
-                                    model,
-                                )
 
-                                st.session_state["plan_error"] = None
+                                st.session_state["plan"] = (
+                                    ch.gemini_plan(
+                                        clean,
+                                        api_key,
+                                        model,
+                                    )
+                                )
 
                             st.rerun()
 
                         except Exception as e:
+
                             st.error(
-                                f"Gemini planning failed: {e}"
+                                f"AI planning failed: {e}"
                             )
 
                 else:
+
                     st.markdown(
-                        "<div class='ins-s'>Add a Gemini API key in Settings "
-                        "to let Gemini design this dashboard.</div>",
+                        "<div class='ins-s'>Add a Gemini API key "
+                        "in Settings to let Gemini design this dashboard.</div>",
                         unsafe_allow_html=True,
                     )
 
         b1, b2 = st.columns([2, 1])
 
         with b1:
+
             with st.container(key="card_columns"):
 
                 st.markdown(
@@ -602,6 +712,7 @@ if page == "Dashboard":
                 )
 
         with b2:
+
             with st.container(key="card_gauge"):
 
                 st.markdown(
@@ -679,10 +790,10 @@ if page == "Dashboard":
                 icon=":material/download:",
             )
 
-    # Additional charts
     rest = charts[1:]
 
     if rest:
+
         st.markdown(
             "<div class='sec-title'>More insights</div>",
             unsafe_allow_html=True,
@@ -695,6 +806,7 @@ if page == "Dashboard":
             for j, spec in enumerate(rest[r:r + 3]):
 
                 with cols[j]:
+
                     with st.container(
                         key=f"card_chart_more_{r + j}"
                     ):
@@ -712,12 +824,16 @@ if page == "Dashboard":
                         )
 
 
-# ================= cleaning page =================
+# ============================================================
+# CLEANING PAGE
+# ============================================================
+
 elif page == "Cleaning":
 
     c1, c2 = st.columns([1, 2])
 
     with c1:
+
         with st.container(key="card_steps"):
 
             st.markdown(
@@ -766,14 +882,21 @@ elif page == "Cleaning":
             )
 
 
-# ================= data page =================
+# ============================================================
+# DATA PAGE
+# ============================================================
+
 elif page == "Data":
 
-    q = st.session_state.get("search", "").strip()
+    q = st.session_state.get(
+        "search",
+        "",
+    ).strip()
 
     view = clean
 
     if q:
+
         hit = (
             clean.astype(str)
             .apply(
@@ -815,7 +938,10 @@ elif page == "Data":
         )
 
 
-# ================= chat page =================
+# ============================================================
+# GEMINI CHAT PAGE
+# ============================================================
+
 else:
 
     with st.container(key="card_chat"):
@@ -826,13 +952,17 @@ else:
         )
 
         if not st.session_state["messages"]:
+
             st.caption(
-                "Try: add a pie chart of products, "
-                "or show revenue over time as a line chart."
+                "Try: add a pie chart of products, or show revenue "
+                "over time as a line chart."
             )
 
         for m in st.session_state["messages"]:
-            st.chat_message(m["role"]).write(
+
+            st.chat_message(
+                m["role"]
+            ).write(
                 m["content"]
             )
 
@@ -853,31 +983,30 @@ else:
 
             reply = (
                 "Add your Google Gemini API key in Settings "
-                "to use AI dashboard chat. Your existing "
-                "automatic charts will continue working."
+                "to use the chat."
             )
 
         else:
-            try:
-                with st.spinner(
-                    "Gemini is updating your dashboard..."
-                ):
 
-                    new = ch.gemini_plan(
-                        clean,
-                        api_key,
-                        model,
-                        instruction=prompt,
-                        current=charts,
-                    )
+            try:
+
+                new = ch.gemini_plan(
+                    clean,
+                    api_key,
+                    model,
+                    instruction=prompt,
+                    current=charts,
+                )
 
                 st.session_state["plan"] = new
+
                 reply = (
                     new.get("message")
-                    or "Dashboard updated successfully."
+                    or "Dashboard updated."
                 )
 
             except Exception as e:
+
                 reply = f"Sorry, that did not work: {e}"
 
         st.session_state["messages"].append(

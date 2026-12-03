@@ -864,13 +864,31 @@ def render_png(
 
     elif t == "pie":
 
-        ax.pie(
+        vals = pd.to_numeric(
             d["y"],
-            labels=d["x"],
-            autopct="%1.0f%%",
-            textprops={"fontsize": 8},
-            colors=SEQ,
-        )
+            errors="coerce",
+        ).fillna(0)
+        pos = vals > 0
+
+        if pos.any():
+            ax.pie(
+                vals[pos],
+                labels=d["x"][pos],
+                autopct="%1.0f%%",
+                textprops={"fontsize": 8},
+                colors=SEQ,
+            )
+        else:
+            ax.text(
+                0.5,
+                0.5,
+                "No positive values to display",
+                ha="center",
+                va="center",
+                fontsize=10,
+                color="#5B6B62",
+            )
+            ax.axis("off")
 
     elif t == "line":
 

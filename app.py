@@ -1,4 +1,5 @@
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -437,8 +438,10 @@ if clean.empty:
 # GEMINI DASHBOARD PLANNING
 # ============================================================
 
+fhash = hashlib.sha256(fbytes).hexdigest()[:12]
+
 key = (
-    f"{fname}|{choice}|{missing}|"
+    f"{fname}|{fhash}|{choice}|{missing}|"
     f"{outliers}|{dedupe}|{max_missing}"
 )
 
@@ -579,11 +582,17 @@ if page == "Dashboard":
         unsafe_allow_html=True,
     )
 
+    gaps_label = (
+        f"{fixed_gaps:,} gaps filled"
+        if missing == "auto"
+        else f"{fixed_gaps:,} gaps removed"
+    )
+
     k[3].markdown(
         theme.kpi(
             "Duplicates Removed",
             str(stats["duplicates_removed"]),
-            f"{fixed_gaps:,} gaps filled",
+            gaps_label,
         ),
         unsafe_allow_html=True,
     )

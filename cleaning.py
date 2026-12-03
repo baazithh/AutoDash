@@ -26,7 +26,7 @@ BOOL_MAP = {
 }
 
 DATE_RE = (
-    r"^\s*(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}([ T]\d{1,2}:\d{2}(:\d{2})?)?"
+    r"^\s*(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}([ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?"
     r"|[A-Za-z]{3,9}\.? \d{1,2},? \d{4}"
     r"|\d{1,2} [A-Za-z]{3,9}\.? \d{4})\s*$"
 )
@@ -71,7 +71,7 @@ def _fix_header(df: pd.DataFrame, log: list[str]) -> pd.DataFrame:
         for c in cols
     )
 
-    if cols and unnamed / len(cols) >= 0.5:
+    if len(cols) >= 2 and unnamed / len(cols) >= 0.5:
         for i in range(min(len(df), 15)):
             row = df.iloc[i]
 
@@ -96,6 +96,7 @@ def _fix_header(df: pd.DataFrame, log: list[str]) -> pd.DataFrame:
 def _normalize_columns(cols) -> list[str]:
     """Standardise column names and prevent duplicate names."""
     seen: dict[str, int] = {}
+    used: set[str] = set()
     out = []
 
     for c in cols:
@@ -106,11 +107,14 @@ def _normalize_columns(cols) -> list[str]:
         ).strip("_").lower() or "column"
 
         n = seen.get(name, 0)
+        candidate = name if n == 0 else f"{name}_{n + 1}"
+        while candidate in used:
+            n += 1
+            candidate = f"{name}_{n + 1}"
         seen[name] = n + 1
+        used.add(candidate)
 
-        out.append(
-            name if n == 0 else f"{name}_{n + 1}"
-        )
+        out.append(candidate)
 
     return out
 
@@ -349,15 +353,15 @@ def _detect_duplicate_candidates(
     for c in comparison_columns:
         s = df[c]
 
-        if pd.api.types.is_numeric_dtype(s):
-            compare[c] = pd.to_numeric(
-                s, errors="coerce"
-            ).round(8)
-
-        elif pd.api.types.is_bool_dtype(s):
+        if pd.api.types.is_bool_dtype(s):
             compare[c] = (
                 s.astype("string").str.lower()
             )
+
+        elif pd.api.types.is_numeric_dtype(s):
+            compare[c] = pd.to_numeric(
+                s, errors="coerce"
+            ).round(8)
 
         else:
             compare[c] = (
@@ -733,7 +737,10 @@ def clean_dataframe(
 
                 if (
                     num.notna().all()
+                    and np.isfinite(num).all()
                     and (num % 1 == 0).all()
+                    and (num >= -9223372036854775808.0).all()
+                    and (num < 9223372036854775808.0).all()
                 ):
                     num = num.astype("int64")
 
@@ -826,9 +833,6 @@ def clean_dataframe(
                 "inconsistently written label(s)"
             )
 
-    # Validate sales before missing-value filling and outlier handling.
-    _validate_sales(df, log, stats)
-
     # Remove exact duplicate rows.
     if drop_duplicates:
         n = len(df)
@@ -842,9 +846,9 @@ def clean_dataframe(
                 f"Removed {n - len(df)} exact duplicate row(s)"
             )
 
-    # Remove mostly empty columns BEFORE possible duplicate detection.
-    # This prevents sparse columns such as 'notes' from hiding
-    # otherwise identical transaction records.
+    # Remove mostly empty columns BEFORE possible duplicate detection
+    # and missing-row removal. This prevents sparse columns such as
+    # 'notes' from hiding identical records or dropping valid rows.
     ratio = df.isna().mean()
 
     sparse = [
@@ -861,13 +865,8 @@ def clean_dataframe(
             f"{', '.join(sparse)}"
         )
 
-    # Detect possible duplicate transactions after sparse columns
-    # have been removed. Candidate rows are never automatically deleted.
-    _detect_duplicate_candidates(
-        df, log, stats
-    )
-
-    # Handle missing values.
+    # Drop rows with missing values before validation and duplicate
+    # candidate checks when drop_rows is selected.
     if missing == "drop_rows":
         n = len(df)
 
@@ -878,7 +877,17 @@ def clean_dataframe(
             "containing missing values"
         )
 
-    elif missing == "auto":
+    # Validate sales before missing-value filling and outlier handling.
+    _validate_sales(df, log, stats)
+
+    # Detect possible duplicate transactions after sparse columns
+    # have been removed. Candidate rows are never automatically deleted.
+    _detect_duplicate_candidates(
+        df, log, stats
+    )
+
+    # Handle missing values.
+    if missing == "auto":
         for c in df.columns:
             n_na = int(df[c].isna().sum())
 

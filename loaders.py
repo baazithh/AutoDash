@@ -20,11 +20,18 @@ def _decode(data: bytes) -> str:
 
 
 def _read_delimited(text: str) -> pd.DataFrame:
+    if not text.strip():
+        return pd.DataFrame()
     kwargs = dict(dtype=str, on_bad_lines="skip", skipinitialspace=True)
     try:
         df = pd.read_csv(io.StringIO(text), sep=None, engine="python", **kwargs)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame()
     except Exception:
-        df = pd.read_csv(io.StringIO(text), sep=",", engine="python", **kwargs)
+        try:
+            df = pd.read_csv(io.StringIO(text), sep=",", engine="python", **kwargs)
+        except pd.errors.EmptyDataError:
+            return pd.DataFrame()
     if df.shape[1] == 1:  # maybe whitespace-aligned columns
         alt = pd.read_csv(io.StringIO(text), sep=r"\s{2,}", engine="python", **kwargs)
         if alt.shape[1] > 1:
@@ -37,7 +44,13 @@ def _read_json(text: str) -> pd.DataFrame:
     if isinstance(obj, dict):
         lists = [v for v in obj.values() if isinstance(v, list) and v]
         obj = lists[0] if lists else [obj]
-    return pd.json_normalize(obj)
+    if isinstance(obj, list):
+        if not obj:
+            return pd.DataFrame()
+        if all(isinstance(item, dict) for item in obj):
+            return pd.json_normalize(obj)
+        return pd.DataFrame({"value": obj})
+    return pd.DataFrame({"value": [obj]})
 
 
 def _read_pdf(data: bytes) -> list[tuple[str, pd.DataFrame]]:
@@ -78,8 +91,10 @@ def load_file(name: str, data: bytes) -> list[tuple[str, pd.DataFrame]]:
         return _read_pdf(data)
     text = _decode(data)
     if ext == "json":
-        return [("json", _read_json(text))]
-    return [("data", _read_delimited(text))]
+        df = _read_json(text)
+        return [] if df.dropna(how="all").empty else [("json", df)]
+    df = _read_delimited(text)
+    return [] if df.dropna(how="all").empty else [("data", df)]
 
 
 def make_sample_csv() -> bytes:

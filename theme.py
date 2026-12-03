@@ -242,7 +242,7 @@ def column_status(df, log) -> dict:
     out = {}
     for c in df.columns:
         lines = [l for l in log if l.startswith(f"'{c}'")]
-        if any("outlier" in l and "kept" in l for l in lines):
+        if any("outlier" in l and ("kept" in l or "retained" in l) for l in lines):
             out[c] = ("review", "Review")
         elif lines:
             out[c] = ("fixed", "Fixed")

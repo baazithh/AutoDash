@@ -27,4 +27,6 @@ reshape by chatting with Claude.
 Set `ANTHROPIC_API_KEY` to enable the AI features.
 
 ## Tech stack
-Python, Streamlit, pandas, Plotly, matplotlib, ReportLab, pdfplumber, Claude API
+Python, Streamlit, pandas, Plotly, matplotlib, ReportLab, pdfplumber, Gemini API
+
+**Live demo:** https://autodaash.streamlit.app
